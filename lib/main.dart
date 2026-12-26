@@ -272,8 +272,11 @@ class TacticCard extends StatelessWidget {
               TextButton.icon(
                 icon: const Icon(Icons.play_circle),
                 label: const Text('Смотреть момент'),
-                onPressed: () => launchUrl(Uri.parse(t.videoUrl!),
-                    mode: LaunchMode.externalApplication),
+                                onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => VideoScreen(
+                            url: t.videoUrl!, title: t.title))),
               ),
           ],
         ),
