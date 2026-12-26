@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:url_launcher/url_launcher.dart';
+import 'video_screen.dart';
 
 // ---------- МОДЕЛИ ----------
 enum Mode { mm, allies }
