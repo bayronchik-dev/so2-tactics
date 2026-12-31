@@ -402,38 +402,41 @@ if (t.videoUrl != null)
 TextButton.icon(
 icon: const Icon(Icons.play_circle),
 label: const Text('Смотреть момент'),
-onPressed: () => Navigator.push(
-context,
-MaterialPageRoute(
-builder: () =>
-VideoScreen(url: t.videoUrl!, title: t.title))),
-),
-OutlinedButton.icon(
-icon: const Icon(Icons.upload_file),
-label: const Text('Импорт'),
-onPressed: onImport,
-),
-if (onDelete != null)
-TextButton.icon(
-icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
-label: const Text('Удалить',
-style: TextStyle(color: Colors.redAccent)),
-onPressed: onDelete,
-),
-],
-),
-],
-),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) =>
+                    VideoScreen(url: t.videoUrl!, title: t.title),
+              ),
+            ),
+          ),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.upload_file),
+            label: const Text('Импорт'),
+            onPressed: onImport,
+          ),
+          if (onDelete != null)
+            TextButton.icon(
+              icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+              label: const Text('Удалить',
+                  style: TextStyle(color: Colors.redAccent)),
+              onPressed: onDelete,
+            ),
+        ],
+      ),
+    ],
+  ),
 );
 }
+
 class ImageViewer extends StatelessWidget {
-final String path;
-const ImageViewer({super.key, required this.path});
-@override
-Widget build(BuildContext context) => Scaffold(
-appBar: AppBar(),
-body: Center(
-child: InteractiveViewer(maxScale: 5, child: Image.asset(path)),
-),
-);
+  final String path;
+  const ImageViewer({super.key, required this.path});
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(),
+    body: Center(
+      child: InteractiveViewer(maxScale: 5, child: Image.asset(path)),
+    ),
+  );
 }
