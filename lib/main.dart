@@ -382,17 +382,16 @@ for (final img in t.images)
 Padding(
 padding: const EdgeInsets.only(top: 8),
 child: GestureDetector(
-onTap: () => Navigator.push(
-context,
-MaterialPageRoute(
-builder: () =>
-ImageViewer(path: 'assets/images/$img'))),
-child: Image.asset(
-'assets/images/$img',
-errorBuilder: (, __, __) =>
-Text('Нет файла: assets/images/$img'),
-),
-),
+  onTap: () => Navigator.push(
+    context,
+    MaterialPageRoute(
+      builder: (_) => ImageViewer(path: 'assets/images/$img'),
+    ),
+  ),
+  child: Image.asset(
+    'assets/images/$img',
+    errorBuilder: (_, __, ___) => Text('Нет файла: assets/images/$img'),
+  ),
 ),
 const SizedBox(height: 8),
 Wrap(
