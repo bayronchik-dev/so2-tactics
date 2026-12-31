@@ -40,7 +40,8 @@ jobs:
 
       - name: Зависимости
         working-directory: app_build
-        run: flutter pub add url_launcher
+        run: flutter pub add url_launcher file_picker syncfusion_flutter_pdf docx_to_text shared_preferences
+        
 
       - name: Сборка APK
         working-directory: app_build
