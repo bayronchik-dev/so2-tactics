@@ -41,7 +41,11 @@ jobs:
       - name: Зависимости
         working-directory: app_build
         run: flutter pub add url_launcher file_picker syncfusion_flutter_pdf docx_to_text shared_preferences
-        
+
+      - name: Анализ кода (не блокирует сборку)
+        working-directory: app_build
+        continue-on-error: true
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: Сборка APK
         working-directory: app_build
