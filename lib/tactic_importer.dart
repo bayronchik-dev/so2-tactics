@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:docx_to_text/docx_to_text.dart';
@@ -37,19 +36,9 @@ class TacticImporter {
   /// Возвращает `null`, если пользователь закрыл диалог.
   /// Бросает [ImportException] с понятным текстом, если файл не подошёл.
   static Future<ImportedDoc?> pickAndParse() async {
-    FilePickerResult? result;
-    try {
-      result = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: supportedExtensions,
-      );
-    } catch (e) {
-      throw ImportException('Не удалось открыть выбор файла: $e');
-    }
+    final picked = await _pickFile();
+    if (picked == null) return null;
 
-    if (result == null || result.files.isEmpty) return null;
-
-    final picked = result.files.single;
     final ext = _extensionOf(picked.extension ?? picked.name);
 
     if (!supportedExtensions.contains(ext)) {
@@ -57,9 +46,13 @@ class TacticImporter {
         'Формат «${ext.isEmpty ? '?' : ext}» не поддерживается. Нужен TXT, PDF или DOCX.',
       );
     }
-    if (picked.size > maxBytes) {
+
+    // В file_picker 13 свойства size больше нет: сначала берём уже известный
+    // размер без чтения с диска, иначе спрашиваем у платформы.
+    final size = picked.lengthSync() ?? await picked.length();
+    if (size != null && size > maxBytes) {
       throw ImportException(
-        'Файл слишком большой (${_megabytes(picked.size)} МБ). Максимум '
+        'Файл слишком большой (${_megabytes(size)} МБ). Максимум '
         '${_megabytes(maxBytes)} МБ.',
       );
     }
@@ -84,21 +77,28 @@ class TacticImporter {
 
   // ---------- внутреннее ----------
 
+  static Future<PlatformFile?> _pickFile() async {
+    // file_picker 13: статический pickFile() вместо FilePicker.platform.pickFiles(),
+    // FilePickerResult больше не существует, а отмена — это null.
+    try {
+      return await FilePicker.pickFile(
+        dialogTitle: 'Тактика: TXT, PDF или DOCX',
+        type: FileType.custom,
+        allowedExtensions: supportedExtensions,
+      );
+    } catch (e) {
+      throw ImportException('Не удалось открыть выбор файла: $e');
+    }
+  }
+
   static Future<Uint8List> _readBytes(PlatformFile file) async {
     try {
-      if (file.path != null) {
-        return await File(file.path!).readAsBytes();
-      }
-      if (file.bytes != null) {
-        return file.bytes!;
-      }
-    } on FileSystemException catch (e) {
-      throw ImportException('Не удалось прочитать файл: ${e.message}');
+      // В file_picker 13 байты читаются только так: поля bytes больше нет,
+      // а путь на диск есть не на всех платформах.
+      return await file.readAsBytes();
+    } catch (e) {
+      throw ImportException('Не удалось прочитать файл: $e');
     }
-    throw ImportException(
-      'Не удалось получить доступ к файлу. Попробуйте выбрать его через '
-      '«Загрузки» / «Файлы» ещё раз.',
-    );
   }
 
   static String _extractText(String ext, Uint8List bytes) {
