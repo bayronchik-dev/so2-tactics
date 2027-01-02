@@ -39,14 +39,6 @@ class TacticImporter {
     final picked = await _pickFile();
     if (picked == null) return null;
 
-    final ext = _extensionOf(picked.extension ?? picked.name);
-
-    if (!supportedExtensions.contains(ext)) {
-      throw ImportException(
-        'Формат «${ext.isEmpty ? '?' : ext}» не поддерживается. Нужен TXT, PDF или DOCX.',
-      );
-    }
-
     // В file_picker 13 свойства size больше нет: сначала берём уже известный
     // размер без чтения с диска, иначе спрашиваем у платформы.
     final size = picked.lengthSync() ?? await picked.length();
@@ -62,6 +54,7 @@ class TacticImporter {
       throw ImportException('Файл пустой.');
     }
 
+    final ext = _detectFormat(picked, bytes);
     final rawText = _extractText(ext, bytes);
     final steps = splitSteps(rawText);
 
@@ -170,10 +163,84 @@ class TacticImporter {
     return buffer.toString();
   }
 
-  static String _extensionOf(String name) {
+  /// Определяет формат файла.
+  ///
+  /// Важно: `PlatformFile.extension` у file_picker приходит БЕЗ точки
+  /// (`docx`, а не `.docx`), поэтому расширение из него нельзя искать через
+  /// `lastIndexOf('.')`. А на Android через SAF/облако файл вообще может
+  /// прийти без расширения — тогда смотрим на «магию» в начале файла.
+  static String _detectFormat(PlatformFile file, Uint8List bytes) {
+    final fromExtension = _normalizeExtension(file.extension);
+    if (fromExtension.isNotEmpty) return fromExtension;
+
+    final fromName = _extensionFromName(file.name);
+    if (fromName.isNotEmpty) return fromName;
+
+    final sniffed = _sniffFormat(bytes);
+    if (sniffed != null) return sniffed;
+
+    throw ImportException(
+      'Не удалось определить формат файла «${file.name}». '
+      'Нужен TXT, PDF или DOCX.',
+    );
+  }
+
+  static String _normalizeExtension(String? ext) {
+    if (ext == null) return '';
+    final clean = (ext.startsWith('.') ? ext.substring(1) : ext).trim().toLowerCase();
+    return supportedExtensions.contains(clean) ? clean : '';
+  }
+
+  static String _extensionFromName(String name) {
     final dot = name.lastIndexOf('.');
     if (dot < 0 || dot == name.length - 1) return '';
-    return name.substring(dot + 1).toLowerCase();
+    return _normalizeExtension(name.substring(dot + 1));
+  }
+
+  static String? _sniffFormat(Uint8List bytes) {
+    // "%PDF"
+    if (bytes.length >= 4 &&
+        bytes[0] == 0x25 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x44 &&
+        bytes[3] == 0x46) {
+      return 'pdf';
+    }
+    // "PK\x03\x04" — zip-контейнер, внутри которого лежит docx
+    if (bytes.length >= 4 &&
+        bytes[0] == 0x50 &&
+        bytes[1] == 0x4B &&
+        bytes[2] == 0x03 &&
+        bytes[3] == 0x04) {
+      return 'docx';
+    }
+    // OLE2 (D0 CF 11 E0) — старый формат Word .doc
+    if (bytes.length >= 4 &&
+        bytes[0] == 0xD0 &&
+        bytes[1] == 0xCF &&
+        bytes[2] == 0x11 &&
+        bytes[3] == 0xE0) {
+      throw ImportException(
+        'Это старый формат Word (.doc). Открой файл и сохрани как .docx или PDF.',
+      );
+    }
+    // "{\rtf"
+    if (bytes.length >= 5 &&
+        bytes[0] == 0x7B &&
+        bytes[1] == 0x5C &&
+        bytes[2] == 0x72 &&
+        bytes[3] == 0x74 &&
+        bytes[4] == 0x66) {
+      throw ImportException(
+        'Это RTF. Сохрани документ как .docx или PDF и попробуй снова.',
+      );
+    }
+    // Ни PDF, ни zip, и в начале нет нулевых байтов — значит, это текст.
+    final head = bytes.length > 4096 ? bytes.sublist(0, 4096) : bytes;
+    for (final b in head) {
+      if (b == 0) return null;
+    }
+    return 'txt';
   }
 
   static String _titleFrom(String fileName) {
