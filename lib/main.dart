@@ -9,15 +9,26 @@ import 'tactic_importer.dart';
 enum Mode { mm, allies }
 enum Side { t, ct }
 
+// Мягкие парсеры: битое или «чужое» поле не должно ронять всё приложение.
+String _asString(Object? v) => v is String ? v : (v?.toString() ?? '');
+
+List<String> _asStringList(Object? v) => v is List
+    ? [for (final e in v) if (e != null) e.toString()]
+    : const [];
+
 class GameMap {
   final String id, name;
   final List<String> modes;
   const GameMap(this.id, this.name, this.modes);
-  factory GameMap.fromJson(Map<String, dynamic> j) => GameMap(
-    j['id'] as String,
-    j['name'] as String,
-    List<String>.from(j['modes'] ?? ['mm', 'allies']),
-  );
+
+  factory GameMap.fromJson(Map<String, dynamic> j) {
+    final modes = _asStringList(j['modes']);
+    return GameMap(
+      _asString(j['id']),
+      _asString(j['name']),
+      modes.isEmpty ? const ['mm', 'allies'] : modes,
+    );
+  }
 }
 
 class Category {
@@ -47,18 +58,22 @@ class Tactic {
     this.isCustom = false,
   });
 
-  factory Tactic.fromJson(Map<String, dynamic> j, {bool custom = false}) => Tactic(
-    mapId: j['mapId'] as String,
-    mode: j['mode'] == 'allies' ? Mode.allies : Mode.mm,
-    side: j['side'] == 'CT' ? Side.ct : Side.t,
-    category: j['category'] as String,
-    title: j['title'] as String,
-    buy: (j['buy'] ?? '') as String,
-    steps: List<String>.from(j['steps'] ?? []),
-    images: List<String>.from(j['images'] ?? []),
-    videoUrl: j['videoUrl'] as String?,
-    isCustom: custom,
-  );
+  factory Tactic.fromJson(Map<String, dynamic> j, {bool custom = false}) {
+    final video = _asString(j['videoUrl']).trim();
+    final title = _asString(j['title']).trim();
+    return Tactic(
+      mapId: _asString(j['mapId']),
+      mode: j['mode'] == 'allies' ? Mode.allies : Mode.mm,
+      side: _asString(j['side']).toUpperCase() == 'CT' ? Side.ct : Side.t,
+      category: _asString(j['category']),
+      title: title.isEmpty ? 'Без названия' : title,
+      buy: _asString(j['buy']),
+      steps: _asStringList(j['steps']),
+      images: _asStringList(j['images']),
+      videoUrl: video.isEmpty ? null : video,
+      isCustom: custom,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
     'mapId': mapId,
@@ -90,42 +105,90 @@ class Db {
   static const _prefsKey = 'custom_tactics_v1';
 
   static Future<void> load() async {
+    error = null;
+    maps = [];
+    final loaded = <Tactic>[];
+
     try {
       final raw = await rootBundle.loadString('assets/tactics.json');
       final j = jsonDecode(raw) as Map<String, dynamic>;
-      maps = [for (final m in j['maps']) GameMap.fromJson(m)];
-      final builtIn = [for (final t in j['tactics']) Tactic.fromJson(t)];
 
-      final prefs = await SharedPreferences.getInstance();
-      final saved = prefs.getStringList(_prefsKey) ?? [];
-      final custom = [
-        for (final s in saved)
-          Tactic.fromJson(jsonDecode(s) as Map<String, dynamic>, custom: true)
-      ];
+      final mapsJson = j['maps'];
+      if (mapsJson is List) {
+        for (final m in mapsJson) {
+          if (m is Map<String, dynamic>) maps.add(GameMap.fromJson(m));
+        }
+      }
 
-      tactics = [...builtIn, ...custom];
+      final tacticsJson = j['tactics'];
+      if (tacticsJson is List) {
+        for (final t in tacticsJson) {
+          if (t is! Map<String, dynamic>) continue;
+          try {
+            loaded.add(Tactic.fromJson(t));
+          } catch (_) {
+            // одна битая запись в tactics.json не должна убивать весь список
+          }
+        }
+      }
     } catch (e) {
       error = e.toString();
     }
+
+    loaded.addAll(await _loadCustom());
+    tactics = loaded;
   }
 
-  static Future<void> addCustom(Tactic t) async {
-    tactics.add(t);
-    await _saveCustom();
+  static Future<List<Tactic>> _loadCustom() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getStringList(_prefsKey) ?? const [];
+      final out = <Tactic>[];
+      for (final s in saved) {
+        try {
+          final j = jsonDecode(s);
+          if (j is Map<String, dynamic>) {
+            out.add(Tactic.fromJson(j, custom: true));
+          }
+        } catch (_) {
+          // битую сохранённую тактику пропускаем, остальные остаются
+        }
+      }
+      return out;
+    } catch (_) {
+      return [];
+    }
   }
 
-  static Future<void> removeCustom(Tactic t) async {
-    tactics.remove(t);
-    await _saveCustom();
+  /// Возвращает `true`, если тактика не только добавлена, но и сохранена.
+  static Future<bool> addCustom(Tactic t) async {
+    tactics = [...tactics, t];
+    return _saveCustom();
   }
 
-  static Future<void> _saveCustom() async {
-    final prefs = await SharedPreferences.getInstance();
-    final customJson = [
-      for (final t in tactics)
-        if (t.isCustom) jsonEncode(t.toJson())
+  /// Возвращает `true`, если изменение действительно записалось.
+  static Future<bool> removeCustom(Tactic t) async {
+    if (!t.isCustom) return false;
+    tactics = [
+      for (final e in tactics)
+        if (!identical(e, t)) e
     ];
-    await prefs.setStringList(_prefsKey, customJson);
+    return _saveCustom();
+  }
+
+  static Future<bool> _saveCustom() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final customJson = [
+        for (final t in tactics)
+          if (t.isCustom) jsonEncode(t.toJson())
+      ];
+      await prefs.setStringList(_prefsKey, customJson);
+      return true;
+    } catch (e) {
+      error = 'Не удалось сохранить тактику: $e';
+      return false;
+    }
   }
 }
 
@@ -163,8 +226,10 @@ class HomeScreen extends StatelessWidget {
         if (Db.error != null)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
-            child: Text('Ошибка tactics.json: ${Db.error}',
-                style: const TextStyle(color: Colors.redAccent)),
+            child: Text(
+              'Ошибка данных: ${Db.error}',
+              style: const TextStyle(color: Colors.redAccent),
+            ),
           ),
         for (final m in Mode.values)
           Expanded(
@@ -194,26 +259,42 @@ class MapsScreen extends StatelessWidget {
     final list = Db.maps.where((m) => m.modes.contains(key)).toList();
     return Scaffold(
       appBar: AppBar(title: Text(modeLabel(mode))),
-      body: GridView.count(
-        crossAxisCount: 2,
-        padding: const EdgeInsets.all(12),
-        mainAxisSpacing: 12,
-        crossAxisSpacing: 12,
-        children: [
-          for (final m in list)
-            Card(
-              child: InkWell(
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                      builder: (_) => MapScreen(map: m, mode: mode)),
+      body: list.isEmpty
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(
+                  Db.error != null
+                      ? 'Не удалось загрузить список карт.\n${Db.error}'
+                      : 'Для этого режима пока нет карт',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Db.error != null ? Colors.redAccent : null,
+                  ),
                 ),
-                child: Center(
-                    child: Text(m.name, style: const TextStyle(fontSize: 20))),
               ),
+            )
+          : GridView.count(
+              crossAxisCount: 2,
+              padding: const EdgeInsets.all(12),
+              mainAxisSpacing: 12,
+              crossAxisSpacing: 12,
+              children: [
+                for (final m in list)
+                  Card(
+                    child: InkWell(
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => MapScreen(map: m, mode: mode)),
+                      ),
+                      child: Center(
+                          child:
+                              Text(m.name, style: const TextStyle(fontSize: 20))),
+                    ),
+                  ),
+              ],
             ),
-        ],
-      ),
     );
   }
 }
@@ -231,8 +312,12 @@ class _MapScreenState extends State<MapScreen> {
 
   Future<void> _handleImport(String categoryId) async {
     try {
-      final doc = await TacticImporter.pickAndParse();
-      if (doc == null) return;
+      final parsed = await TacticImporter.pickAndParse();
+      if (parsed == null || !mounted) return;
+
+      // Даём поправить название — из имени файла оно часто некрасивое.
+      final doc = await _confirmImport(parsed);
+      if (doc == null || !mounted) return;
 
       final newTactic = Tactic(
         mapId: widget.map.id,
@@ -246,27 +331,109 @@ class _MapScreenState extends State<MapScreen> {
         isCustom: true,
       );
 
-      await Db.addCustom(newTactic);
+      final saved = await Db.addCustom(newTactic);
       if (!mounted) return;
       setState(() {});
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Тактика «${doc.title}» добавлена')),
-      );
+      if (saved) {
+        _showMessage(
+          'Тактика «${newTactic.title}» добавлена (${doc.steps.length} п.)',
+        );
+      } else {
+        _showError(
+          'Тактика добавлена, но не сохранилась — после перезапуска пропадёт.',
+        );
+      }
+    } on ImportException catch (e) {
+      _showError(e.message);
     } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Ошибка чтения файла: $e')),
-      );
+      _showError('Не удалось прочитать файл: $e');
     }
   }
 
+  Future<ImportedDoc?> _confirmImport(ImportedDoc doc) async {
+    final controller = TextEditingController(text: doc.title);
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Проверьте тактику'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: controller,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Название тактики',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text('Пунктов: ${doc.steps.length}'),
+                const SizedBox(height: 8),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 140),
+                  child: SingleChildScrollView(
+                    child: Text(
+                      doc.steps.take(8).map((s) => '• $s').join('\n'),
+                      style: const TextStyle(fontSize: 12, color: Colors.white70),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Добавить'),
+            ),
+          ],
+        ),
+      );
+
+      if (ok != true) return null;
+      final title = controller.text.trim();
+      return doc.copyWith(title: title.isEmpty ? doc.title : title);
+    } finally {
+      controller.dispose();
+    }
+  }
+
+  void _showMessage(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  void _showError(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(text),
+          backgroundColor: Colors.redAccent.shade700,
+        ),
+      );
+  }
+
   Future<void> _handleDelete(Tactic t) async {
-    await Db.removeCustom(t);
+    final saved = await Db.removeCustom(t);
     if (!mounted) return;
     setState(() {});
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Тактика «${t.title}» удалена')),
-    );
+    if (saved) {
+      _showMessage('Тактика «${t.title}» удалена');
+    } else {
+      _showError('Удалено из списка, но не сохранилось в памяти устройства.');
+    }
   }
 
   @override
