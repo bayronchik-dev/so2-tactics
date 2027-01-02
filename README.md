@@ -41,7 +41,7 @@ flutter create --platforms=android --project-name so2_tactics app_build
 rm -rf app_build/lib && cp -r lib app_build/lib
 cp -r assets/. app_build/assets/
 cd app_build
-flutter pub add url_launcher file_picker syncfusion_flutter_pdf docx_to_text shared_preferences
+flutter pub add url_launcher "file_picker:^13.6.3" syncfusion_flutter_pdf docx_to_text shared_preferences
 flutter run
 ```
 

@@ -32,6 +32,8 @@ jobs:
           cp -r lib app_build/lib
           mkdir -p app_build/assets/images
           if [ -d assets ]; then cp -r assets/. app_build/assets/; fi
+          # сгенерированный шаблонный тест ссылается на MyApp и только шумит в логах
+          rm -rf app_build/test
 
       - name: Подключить assets
         working-directory: app_build
@@ -40,7 +42,12 @@ jobs:
 
       - name: Зависимости
         working-directory: app_build
-        run: flutter pub add url_launcher file_picker syncfusion_flutter_pdf docx_to_text shared_preferences
+        # file_picker закреплён: в 12-13 сменился API, без пина сборка «уедет» на новом релизе
+        run: flutter pub add url_launcher "file_picker:^13.6.3" syncfusion_flutter_pdf docx_to_text shared_preferences
+
+      - name: Версии окружения
+        working-directory: app_build
+        run: flutter --version && flutter pub deps --style=compact | head -40
 
       - name: Анализ кода (не блокирует сборку)
         working-directory: app_build
